@@ -1,3 +1,9 @@
+//! Lock all KeePassXC databases when the UKUI screen is actually locked.
+//!
+//! KeePassXC's built-in "lock on screen lock" misfires on UKUI: it also locks on
+//! idle, blanking or screensaver, which is not a real lock. This daemon watches
+//! the session bus for UKUI's genuine lock signal and triggers KeePassXC itself.
+
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -8,12 +14,21 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
 use zbus::MatchRule;
 
+/// KeePassXC's well-known bus name and the object path it exposes.
 const KEEPASSXC_DEST: &str = "org.keepassxc.KeePassXC.MainWindow";
 const KEEPASSXC_PATH: &str = "/keepassxc";
-const KEEPASSXC_IFACE: &str = "org.keepassxc.KeePassXC.MainWindow";
-const KEEPASSXC_IFACE_LEGACY: &str = "org.keepassxc.MainWindow";
-const MAX_LOG_SIZE: u64 = 1024 * 1024;
 
+/// Interface name on current KeePassXC (2.6+).
+const KEEPASSXC_IFACE: &str = "org.keepassxc.KeePassXC.MainWindow";
+/// Interface name on older KeePassXC, kept as a fallback.
+const KEEPASSXC_IFACE_LEGACY: &str = "org.keepassxc.MainWindow";
+
+/// Rotate the log once it grows past 1 MiB.
+const MAX_LOG_SIZE: u64 = 1024 * 1024;
+/// Delay before reconnecting after the bus connection drops.
+const RETRY_DELAY: Duration = Duration::from_secs(3);
+
+/// Append one line to the log, rotating it first when it is too large.
 fn log(log_file: &Path, message: &str) {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -28,23 +43,25 @@ fn log(log_file: &Path, message: &str) {
         }
     }
 
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_file)
-    {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_file) {
         let _ = writeln!(file, "[{}] {}", timestamp, message);
     }
 }
 
+/// Log file location: `$HOME/keepassxc-lock.log`, falling back to the exe directory.
 fn log_path() -> PathBuf {
     let dir = env::var_os("HOME")
         .map(PathBuf::from)
-        .or_else(|| env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)))
+        .or_else(|| {
+            env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+        })
         .unwrap_or_else(|| PathBuf::from("."));
     dir.join("keepassxc-lock.log")
 }
 
+/// Ask KeePassXC to lock every open database through the given interface.
 fn call_lock(conn: &Connection, interface: &str) -> zbus::Result<()> {
     conn.call_method(
         Some(KEEPASSXC_DEST),
@@ -56,6 +73,7 @@ fn call_lock(conn: &Connection, interface: &str) -> zbus::Result<()> {
     .map(|_| ())
 }
 
+/// Try the current interface first, then the legacy one.
 fn lock_keepassxc(conn: &Connection, log_file: &Path) {
     log(log_file, "UKUI screen locked");
 
@@ -74,9 +92,12 @@ fn lock_keepassxc(conn: &Connection, log_file: &Path) {
     }
 }
 
+/// Connect to the session bus and process UKUI lock signals until it fails.
 fn listen(log_file: &Path) -> zbus::Result<()> {
     let conn = Connection::session()?;
 
+    // Only `org.ukui.ScreenSaver.lock` on path `/` marks a real lock;
+    // idle or blanking sends no such signal.
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .path("/")?
@@ -88,7 +109,10 @@ fn listen(log_file: &Path) -> zbus::Result<()> {
 
     log(
         log_file,
-        &format!("Monitoring org.ukui.ScreenSaver.lock, log: {}", log_file.display()),
+        &format!(
+            "Monitoring org.ukui.ScreenSaver.lock, log: {}",
+            log_file.display()
+        ),
     );
 
     for message in signals.by_ref() {
@@ -102,6 +126,7 @@ fn listen(log_file: &Path) -> zbus::Result<()> {
     Ok(())
 }
 
+/// Run forever, reconnecting whenever the bus connection drops.
 fn main() {
     let log_file = log_path();
 
@@ -110,6 +135,6 @@ fn main() {
             log(&log_file, &format!("Monitor error: {}", e));
         }
         log(&log_file, "Retrying in 3 seconds");
-        thread::sleep(Duration::from_secs(3));
+        thread::sleep(RETRY_DELAY);
     }
 }

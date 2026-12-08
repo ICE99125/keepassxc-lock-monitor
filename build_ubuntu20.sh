@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 在 Ubuntu 20.04（含 WSL）上编译 keepassxc-lock-monitor
-# 默认 musl 静态链接：产物不依赖 glibc / 任何 .so，可跨发行版运行
+# Build keepassxc-lock-monitor on Ubuntu 20.04 (WSL included).
+# Static musl build by default: no glibc or .so dependency, runs across distros.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -19,7 +19,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   SUDO=sudo
 fi
 
-# WSL 下继承 Windows 代理；端口可用 PROXY_PORT 覆盖，SKIP_PROXY=1 可关闭
+# Reuse the Windows proxy under WSL; override the port with PROXY_PORT, disable with SKIP_PROXY=1
 if [[ -z "${HTTPS_PROXY:-}" && -z "${https_proxy:-}" && "${SKIP_PROXY:-0}" != "1" ]]; then
   gateway="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
   if [[ -n "$gateway" ]]; then
@@ -35,7 +35,7 @@ else
   log "WARNING: not Ubuntu 20.04, continue anyway"
 fi
 
-# Ubuntu 20.04 自带的 rustc 1.41 太旧，zbus 4 需要新版，必须用 rustup
+# Ubuntu 20.04 ships rustc 1.41, too old for zbus 4; rustup is required
 if ! command -v rustup >/dev/null 2>&1; then
   log "installing build deps and rustup"
   $SUDO apt-get update -y
@@ -44,9 +44,9 @@ if ! command -v rustup >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 fi
 
-# 不要用 musl-gcc 作为 linker：它会把产物链成依赖 /lib/ld-musl-x86_64.so.1 的动态 ELF，
-# 在没有 musl 动态链接器的系统上会报 "没有那个文件或目录"。
-# 让 rustc 使用默认的 self-contained 静态链接。
+# Do not use musl-gcc as the linker: it produces a dynamic ELF needing
+# /lib/ld-musl-x86_64.so.1, which fails with "No such file or directory" on
+# systems without musl. Keep rustc's default self-contained static linking.
 # shellcheck disable=SC1091
 source "$HOME/.cargo/env"
 rustup toolchain install stable --profile minimal
@@ -56,7 +56,7 @@ log "toolchain: $(rustc --version)"
 log "adding target: $TARGET"
 rustup target add "$TARGET"
 
-# 显式要求静态链接；清除可能残留的 musl-gcc linker 设置
+# Require static linking explicitly; drop any stale musl-gcc linker setting
 unset CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER
 export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
 

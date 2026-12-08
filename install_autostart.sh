@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安装当前用户的桌面自启动项：登录桌面后自动运行 keepassxc-lock-monitor
+# Install the autostart entry for the current user: start keepassxc-lock-monitor on desktop login
 set -euo pipefail
 
 BIN="${1:-/opt/keepassxc/keepassxc-lock-monitor}"
