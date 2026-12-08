@@ -425,6 +425,7 @@ dependencies = [
 name = "keepassxc-lock-monitor"
 version = "1.0.0"
 dependencies = [
+ "libc",
  "zbus",
 ]
 

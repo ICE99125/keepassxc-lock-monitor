@@ -31,4 +31,4 @@ echo "binary:    $BIN"
 echo
 echo "verify after re-login:"
 echo "  pgrep -af keepassxc-lock-monitor"
-echo "  tail -f \$HOME/keepassxc-lock.log"
+echo "  tail -f $(dirname "$BIN")/keepassxc-lock.log"

@@ -13,7 +13,7 @@ This tool splits the two concerns: **turn the built-in option off and let this d
    - `org.keepassxc.KeePassXC.MainWindow.lockAllDatabases` (object path `/keepassxc`) first
    - fall back to the legacy `org.keepassxc.MainWindow.lockAllDatabases` for older builds
 3. If the D-Bus connection drops, the daemon reconnects after 3 seconds instead of dying on one error.
-4. Logs go to `~/keepassxc-lock.log` and rotate to `keepassxc-lock.log.1` past 1 MB.
+4. Logs stay with the binary: `keepassxc-lock.log` in the program directory, rotating to `keepassxc-lock.log.1` past 1 MB. Lines carry local time, e.g. `[2026-12-08 19:19:45 +0800]`.
 
 Everything stays on the local session bus: no network access, no password content is ever read.
 
@@ -58,18 +58,24 @@ bash install_autostart.sh /opt/keepassxc/keepassxc-lock-monitor
 
 This writes `~/.config/autostart/keepassxc-lock-monitor.desktop`, so it starts with the desktop session — no window, no tray icon.
 
+The log is created next to the binary, so give that directory to your user (or install somewhere you own) if you do not run it as root:
+
+```bash
+sudo chown "$USER" /opt/keepassxc
+```
+
 Verify after logging back in:
 
 ```bash
 pgrep -af keepassxc-lock-monitor
-tail -f ~/keepassxc-lock.log
+tail -f /opt/keepassxc/keepassxc-lock.log
 ```
 
 Lock the screen once and the log should show:
 
 ```
-[...] UKUI screen locked
-[...] KeePassXC databases locked
+[2026-12-08 19:19:45 +0800] UKUI screen locked
+[2026-12-08 19:19:45 +0800] KeePassXC databases locked
 ```
 
 Idle or blanked screen produces no new lines — that is the difference from the built-in behaviour.
@@ -89,4 +95,5 @@ sudo rm -f /opt/keepassxc/keepassxc-lock-monitor
 | Database still locks unexpectedly | KeePassXC's own "lock on screen lock" is still enabled; both mechanisms run |
 | Log stops at `Monitoring ...`, nothing on screen lock | Not a UKUI session, or the screensaver service is named differently. Check with `dbus-monitor --session interface=org.ukui.ScreenSaver` while locking |
 | Log shows `Failed to lock KeePassXC` | KeePassXC is not running, or this version uses a different D-Bus interface name |
+| No log file appears next to the binary | The program directory is not writable by the user running the monitor |
 | Running the binary reports "No such file or directory" | It is not truly static; check whether a musl linker override was left in place during the build |

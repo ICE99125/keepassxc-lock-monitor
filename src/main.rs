@@ -28,12 +28,41 @@ const MAX_LOG_SIZE: u64 = 1024 * 1024;
 /// Delay before reconnecting after the bus connection drops.
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
+/// Format an epoch timestamp as local time, e.g. `2026-12-08 15:04:05 +0800`.
+fn format_time(epoch: i64) -> String {
+    // On all supported targets time_t is i64; naming it directly is deprecated in libc.
+    let secs: i64 = epoch;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+
+    // localtime_r handles the TZ database and DST for us.
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return epoch.to_string();
+    }
+
+    let offset_min = tm.tm_gmtoff / 60;
+    let sign = if offset_min < 0 { '-' } else { '+' };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {}{:02}{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        sign,
+        offset_min.abs() / 60,
+        offset_min.abs() % 60,
+    )
+}
+
 /// Append one line to the log, rotating it first when it is too large.
 fn log(log_file: &Path, message: &str) {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let timestamp = format_time(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
+    );
 
     if let Ok(metadata) = fs::metadata(log_file) {
         if metadata.len() >= MAX_LOG_SIZE {
@@ -48,17 +77,14 @@ fn log(log_file: &Path, message: &str) {
     }
 }
 
-/// Log file location: `$HOME/keepassxc-lock.log`, falling back to the exe directory.
+/// Log file location: always the directory containing the binary,
+/// all files of an install stay together.
 fn log_path() -> PathBuf {
-    let dir = env::var_os("HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf))
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    dir.join("keepassxc-lock.log")
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("keepassxc-lock.log")
 }
 
 /// Ask KeePassXC to lock every open database through the given interface.
