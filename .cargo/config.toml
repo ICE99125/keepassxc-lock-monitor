@@ -1,0 +1,5 @@
+# The daemon only targets Linux (UKUI session bus + musl-static release).
+# Declaring it here keeps IDE analysis and plain `cargo check` on the same
+# target instead of the host OS, where libc lacks localtime_r and tm_gmtoff.
+[build]
+target = "x86_64-unknown-linux-musl"
