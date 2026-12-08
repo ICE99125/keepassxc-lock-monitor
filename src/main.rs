@@ -4,15 +4,15 @@
 //! idle, blanking or screensaver, which is not a real lock. This daemon watches
 //! the session bus for UKUI's genuine lock signal and triggers KeePassXC itself.
 
+use futures_lite::StreamExt;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
-use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Type;
-use zbus::MatchRule;
+use zbus::{Connection, MatchRule, MessageStream};
 
 /// KeePassXC's well-known bus name and the object path it exposes.
 const KEEPASSXC_DEST: &str = "org.keepassxc.KeePassXC.MainWindow";
@@ -88,7 +88,7 @@ fn log_path() -> PathBuf {
 }
 
 /// Ask KeePassXC to lock every open database through the given interface.
-fn call_lock(conn: &Connection, interface: &str) -> zbus::Result<()> {
+async fn call_lock(conn: &Connection, interface: &str) -> zbus::Result<()> {
     conn.call_method(
         Some(KEEPASSXC_DEST),
         KEEPASSXC_PATH,
@@ -96,16 +96,17 @@ fn call_lock(conn: &Connection, interface: &str) -> zbus::Result<()> {
         "lockAllDatabases",
         &(),
     )
+    .await
     .map(|_| ())
 }
 
 /// Try the current interface first, then the legacy one.
-fn lock_keepassxc(conn: &Connection, log_file: &Path) {
+async fn lock_keepassxc(conn: &Connection, log_file: &Path) {
     log(log_file, "UKUI screen locked");
 
-    match call_lock(conn, KEEPASSXC_IFACE) {
+    match call_lock(conn, KEEPASSXC_IFACE).await {
         Ok(()) => log(log_file, "KeePassXC databases locked"),
-        Err(modern_err) => match call_lock(conn, KEEPASSXC_IFACE_LEGACY) {
+        Err(modern_err) => match call_lock(conn, KEEPASSXC_IFACE_LEGACY).await {
             Ok(()) => log(log_file, "KeePassXC databases locked (legacy interface)"),
             Err(legacy_err) => log(
                 log_file,
@@ -119,19 +120,19 @@ fn lock_keepassxc(conn: &Connection, log_file: &Path) {
 }
 
 /// Connect to the session bus and process UKUI lock signals until it fails.
-fn listen(log_file: &Path) -> zbus::Result<()> {
-    let conn = Connection::session()?;
+async fn listen(log_file: &Path) -> zbus::Result<()> {
+    let conn = Connection::session().await?;
 
     // Only `org.ukui.ScreenSaver.lock` on path `/` marks a real lock;
     // idle or blanking sends no such signal.
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
-        .path("/")?
-        .interface("org.ukui.ScreenSaver")?
-        .member("lock")?
-        .build();
+        .path("/")
+        .interface("org.ukui.ScreenSaver")
+        .member("lock")
+        .build()?;
 
-    let mut signals = MessageIterator::for_match_rule(rule, &conn, None)?;
+    let mut signals = MessageStream::for_match_rule(rule, &conn, None).await?;
 
     log(
         log_file,
@@ -141,9 +142,9 @@ fn listen(log_file: &Path) -> zbus::Result<()> {
         ),
     );
 
-    for message in signals.by_ref() {
+    while let Some(message) = signals.next().await {
         match message {
-            Ok(_) => lock_keepassxc(&conn, log_file),
+            Ok(_) => lock_keepassxc(&conn, log_file).await,
             Err(e) => log(log_file, &format!("D-Bus message error: {}", e)),
         }
     }
@@ -157,7 +158,7 @@ fn main() {
     let log_file = log_path();
 
     loop {
-        if let Err(e) = listen(&log_file) {
+        if let Err(e) = zbus::block_on(listen(&log_file)) {
             log(&log_file, &format!("Monitor error: {}", e));
         }
         log(&log_file, "Retrying in 3 seconds");

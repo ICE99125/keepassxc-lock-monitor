@@ -5,7 +5,9 @@ edition = "2021"
 
 [dependencies]
 libc = "0.2"
-zbus = "4"
+# Connection plus its default runtime only: no proxy or object server needed here.
+zbus = { version = "6.6", default-features = false, features = ["default-rt"] }
+futures-lite = "2"
 
 [profile.release]
 opt-level = "z"

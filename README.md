@@ -4,7 +4,7 @@ Fixes the **false database lock** you get when KeePassXC's "lock databases when 
 
 On UKUI, KeePassXC's built-in check is unreliable: the screen is not actually locked — it is merely idle, showing a screensaver, or blanked — yet the database gets locked, and the unlock dialog pops up all day. Turning that switch off instead leaves the database unprotected when you do lock the screen.
 
-This tool splits the two concerns: **turn the built-in option off and let this daemon listen for the signal UKUI emits only on a real screen lock**, so the database is locked when the screen really locks and left alone otherwise. It is roughly 100 lines of Rust, runs in the background, and has no UI.
+This tool splits the two concerns: **turn the built-in option off and let this daemon listen for the signal UKUI emits only on a real screen lock**, so the database is locked when the screen really locks and left alone otherwise. It is a single 170-line Rust file, runs in the background, and has no UI.
 
 ## How it works
 
@@ -34,10 +34,12 @@ bash build_ubuntu20.sh
 
 The script handles:
 
-- installing a recent toolchain via rustup (the distro rustc 1.41 is too old for zbus 4)
+- installing a recent toolchain via rustup (the distro rustc 1.41 is too old for zbus 6)
 - adding the `x86_64-unknown-linux-musl` target
 - clearing any `musl-gcc` linker override, which would otherwise produce a fake-static binary that needs `/lib/ld-musl-x86_64.so.1` and fails with "No such file or directory" on systems without it
 - verifying with `readelf -l` that the output really has no `INTERP` segment
+
+Dependencies stay minimal: `zbus` 6.6 with its built-in runtime (no tokio), plus `libc` for local time formatting. The release binary is about 900 KB.
 
 Manual build elsewhere:
 

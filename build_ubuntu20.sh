@@ -35,7 +35,7 @@ else
   log "WARNING: not Ubuntu 20.04, continue anyway"
 fi
 
-# Ubuntu 20.04 ships rustc 1.41, too old for zbus 4; rustup is required
+# Ubuntu 20.04 ships rustc 1.41, too old for zbus 6; rustup is required
 if ! command -v rustup >/dev/null 2>&1; then
   log "installing build deps and rustup"
   $SUDO apt-get update -y
